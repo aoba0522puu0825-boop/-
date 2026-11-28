@@ -95,6 +95,25 @@ function scoreActual(b,a){
  return {value:a.score,source:'今回の登録得点：'+a.scoreSource};
 }
 function scoreGap(actual,target){if(!C.isNum(actual)||!C.isNum(target))return '—';let d=actual-target;return `<strong style="color:var(--${d<0?'red':'green'})">${d>0?'+':''}${E(Number(d.toFixed(3)))}点</strong>`;}
+function referenceScore(a){
+ let m=C.metrics(a);if(a.scope!=='全体'||!C.isNum(m.rate))return null;
+ let qs=a.questions||[], groups=new Map();
+ for(let q of qs){if(!groups.has(q.section))groups.set(q.section,[]);groups.get(q.section).push(q);}
+ if(groups.size>1&&qs.length===m.total&&qs.every(q=>['sure','correct','unsure','partial','wrong','blank'].includes(q.status))){
+  let sections=[...groups].map(([section,q])=>({section,total:q.length,correct:q.filter(x=>['sure','correct','unsure'].includes(x.status)).length}));
+  return {rate:sections.reduce((sum,x)=>sum+100*x.correct/x.total,0)/sections.length,kind:'大問均等配点の仮想得点率',sections,raw:m.rate};
+ }
+ return {rate:m.rate,kind:'単純正答率',sections:[],raw:m.rate};
+}
+function referenceTargets(a,rows){
+ let r=referenceScore(a);if(!r)return '';
+ let goals=rows.filter(b=>(b.kind==='target'||(!b.kind&&C.isNum(b.goal)))&&C.isNum(b.maxScore)&&b.maxScore>0&&C.isNum(b.kind?b.value:b.goal));
+ if(!goals.length)return '';
+ const pct2=v=>Number(v).toFixed(2)+'%';
+ const gap=v=>(v>0?'+':'')+v.toFixed(2)+' pt';
+ let comparisons=goals.map(b=>{let t=100*(b.kind?b.value:b.goal)/b.maxScore, d=r.rate-t;return `<div class="entry"><div class="row between"><strong>${E(b.faculty||a.faculty||'学部指定なし')} / ${E(b.targetMethod??b.method)} / ${E(b.subject)}</strong><small>${E(b.basis)}</small></div><div class="row between small"><span>${E(r.kind)}</span><strong>${pct2(r.rate)}</strong></div>${bar(r.rate)}<div class="row between small"><span>${b.subject==='総合'?'総合目標率を科目にも仮適用':'科目別目標率（参考）'}</span><strong>${pct2(t)}</strong></div>${bar(t,'var(--green)')}<div class="row between"><span>参考差（現在 − 目標）</span><strong style="color:var(--${d<0?'red':'green'})">${gap(d)}</strong></div></div>`;}).join('');
+ return `<div class="entry"><h3>学習用の参考比較（合否判定とは別）</h3><p class="small muted">単純正答率 ${pct2(r.raw)}${r.sections.length?' ／ 大問均等配点の仮想得点率 '+pct2(r.rate)+'（各大問・大問内の設問を均等と仮定。部分点なし）':''}。総合目標は全科目で同じ率を目指すと仮定した参考値であり、英語など単科目の公式最低点や素点の合格目安ではありません。得点調整・配点の違いを補正した比較ではありません。</p>${comparisons}</div>`;
+}
 function scoreComparison(a){
  let rows=scoreRows().filter(b=>scorePaperMatches(b,a));
  let content=rows.map(b=>{
@@ -102,7 +121,7 @@ function scoreComparison(a){
  let actual=scoreActual(b,a),key=JSON.stringify({attempt:a.id,benchmark:b.id});
  return `<div class="entry"><div class="row between"><div><strong>${E(b.faculty||a.faculty||'学部指定なし')} / ${E(b.subject)}</strong><br><small>${E(b.basis)}・${E(b.maxScore)}点満点 / 旧形式（公式・推定の区別未登録）</small></div><div class="row">${btn('編集','score-edit',key)}${btn('削除','score-delete',key,'danger')}</div></div>${[['合格最低点・目安（旧形式）',b.minimum,'var(--muted)'],['目標得点',b.goal,'var(--green)'],['今回の得点',actual.value,'var(--accent)']].map(([k,v,c])=>`<div class="row between small" style="margin-top:8px"><span>${k}</span><strong>${C.isNum(v)?E(v)+'点 / '+F(C.pct(v,b.maxScore)):'未登録'}</strong></div>${C.isNum(v)?bar(C.pct(v,b.maxScore),c):''}`).join('')}<div class="grid g2" style="margin-top:12px">${kpi('最低点との差',scoreGap(actual.value,b.minimum),'')}${kpi('目標との差',scoreGap(actual.value,b.goal),'')}</div>${actual.source?`<p class="small muted">自己得点の根拠：${E(actual.source)}</p>`:''}${b.source?`<p class="small muted">出典：${E(b.source)}</p>`:''}${b.memo?`<p class="small prewrap">${E(b.memo)}</p>`:''}${C.isNum(b.actual)&&!b.actuals?`<p class="small muted">旧登録値：${E(b.actual)}点（演習回未特定のため差の計算には使いません）</p>`:''}</div>`;
  }).join('');
- return card('合格最低点・目標得点',`<p class="small muted">この過去問の年度・方式に紐づく基準です。学部別の最低点、科目別の目標、総合点を追加できます。基準は再演習にも共通、自己得点は演習回別です。</p>${content||empty('得点基準が未登録','調べた合格最低点・目標得点を登録しましょう。')}${btn('＋ 得点基準を登録','score-from-attempt',a.id,'primary')}<p class="small muted" style="margin-top:12px">正答率から得点を推定しません。同じ配点・得点基準・科目構成で比較してください。最低点との差は合格判定ではありません。</p>`);
+ return card('合格最低点・目標得点',`<p class="small muted">この過去問の年度・方式に紐づく基準です。学部別の最低点、科目別の目標、総合点を追加できます。基準は再演習にも共通、自己得点は演習回別です。</p>${referenceTargets(a,rows)}${content||empty('得点基準が未登録','調べた合格最低点・目標得点を登録しましょう。')}${btn('＋ 得点基準を登録','score-from-attempt',a.id,'primary')}<p class="small muted" style="margin-top:12px">参考比較は実得点に登録しません。正式な得点差は同じ配点・得点基準・科目構成のときだけ表示します。最低点との差は合格判定ではありません。</p>`);
 }
 function scoreForm(a,b=null){
  let x=b||{faculty:a.faculty||'',subject:a.subject,basis:'素点',maxScore:a.maxScore??null,minimum:null,goal:null,source:'',memo:'',useAttempt:false};
